@@ -25,6 +25,6 @@ export function run(bin: string, args: string[], signal: AbortSignal, timeout: n
     child.stdout.on('data', (b: string) => { stdout += b; if (stdout.length > 16 * 1024 * 1024) stop(new HttpError(502, 'OUTPUT', 'Media metadata was too large.')); });
     child.stderr.on('data', (b: string) => { stderr = (stderr + b).slice(-32768); });
     child.on('error', () => { finish(); reject(new HttpError(503, 'ENGINE', 'Media engine is unavailable.')); });
-    child.on('close', code => { if (done) return; finish(); if (reason) reject(reason); else if (code !== 0) reject(extractionError(stderr)); else resolve(stdout); });
+    child.on('close', (code, exitSignal) => { if (done) return; finish(); if (reason) reject(reason); else if (code !== 0) reject(extractionError(stderr, code, exitSignal)); else resolve(stdout); });
   });
 }

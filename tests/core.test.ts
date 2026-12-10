@@ -42,3 +42,12 @@ test('subprocess uses literal arguments and can be timed out', async () => {
   const literal = 'hello; echo unsafe'; const out = await run(process.execPath, ['-e','process.stdout.write(process.argv[1])',literal],signal(),3000); assert.equal(out,literal);
   await assert.rejects(run(process.execPath,['-e','setInterval(()=>{},1000)'],signal(),30),{code:'TIMEOUT'});
 });
+
+import { extractionError } from '../server/errors.ts';
+test('classifies upstream refusal, network failure, missing formats and killed process', () => {
+  assert.equal(extractionError('HTTP Error 403: Forbidden', 1).code, 'UPSTREAM');
+  assert.equal(extractionError('Temporary failure in name resolution', 1).code, 'UPSTREAM_NETWORK');
+  assert.equal(extractionError('No video formats found', 1).code, 'FORMAT');
+  assert.equal(extractionError('', null, 'SIGKILL').code, 'ENGINE_EXIT');
+  assert.equal(extractionError('private video', 1).code, 'PRIVATE');
+});

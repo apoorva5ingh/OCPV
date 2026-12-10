@@ -10,7 +10,7 @@ COPY --chown=node:node package*.json ./
 USER node
 RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 COPY --chown=node:node . .
-RUN npm run build
+RUN npm test && npm run build
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0
 EXPOSE 3000
 ENTRYPOINT ["/usr/bin/tini", "--"]

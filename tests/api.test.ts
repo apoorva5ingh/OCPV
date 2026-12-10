@@ -57,3 +57,21 @@ test('local upload converts a real WAV to MP3 without calling YouTube', async ()
     await f.http.post('/api/convert?rights=1&bitrate=128').set('Content-Type','application/octet-stream').send(Buffer.from('invalid media file')).expect(415);
   } finally {await f.close();}
 });
+
+test('authorized WebM upload converts to actual MP4 without YouTube', async () => {
+  const {spawnSync}=await import('node:child_process');
+  const {readFile}=await import('node:fs/promises');
+  const root=await mkdtemp(path.join(tmpdir(),'ocpv-video-fixture-'));
+  const f=await fixture(100,true);
+  try {
+    const input=path.join(root,'sample.webm');
+    const gen=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=160x90:r=10:d=0.4','-c:v','libvpx','-an',input]);
+    assert.equal(gen.status,0,gen.stderr.toString());
+    const data=await readFile(input);
+    const result=await f.http.post('/api/convert?rights=1&output=mp4').set('Content-Type','application/octet-stream').send(data).expect(200);
+    assert.match(result.headers['content-type'],/video\/mp4/);
+    assert.ok(Number(result.headers['content-length'])>0);
+    assert.equal(f.calls(),0);
+    await f.http.post('/api/convert?rights=1&output=invalid').set('Content-Type','application/octet-stream').send(data).expect(400);
+  }finally{await f.close();await rm(root,{recursive:true,force:true});}
+});

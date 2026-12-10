@@ -46,6 +46,7 @@ test('subprocess uses literal arguments and can be timed out', async () => {
 import { extractionError } from '../server/errors.ts';
 test('classifies upstream refusal, network failure, missing formats and killed process', () => {
   assert.equal(extractionError('HTTP Error 403: Forbidden', 1).code, 'UPSTREAM');
+  assert.equal(extractionError('HTTP Error 429: Too Many Requests', 1).code, 'UPSTREAM_RATE_LIMIT');
   assert.equal(extractionError('Temporary failure in name resolution', 1).code, 'UPSTREAM_NETWORK');
   assert.equal(extractionError('No video formats found', 1).code, 'FORMAT');
   assert.equal(extractionError('', null, 'SIGKILL').code, 'ENGINE_EXIT');

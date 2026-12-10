@@ -10,7 +10,7 @@ import type { Storage } from './storage.ts';
 
 type RawFormat = { height?: number; vcodec?: string; acodec?: string; ext?: string; has_drm?: boolean };
 type Raw = { id?: string; title?: string; channel?: string; uploader?: string; channel_id?: string; duration?: number; age_limit?: number; is_live?: boolean; live_status?: string; availability?: string; formats?: RawFormat[] };
-const base = ['--ignore-config', '--no-playlist', '--no-cache-dir', '--no-progress', '--js-runtimes', 'node', '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2'];
+const base = ['--ignore-config', '--no-playlist', '--no-cache-dir', '--no-progress', '--js-runtimes', 'node', '--socket-timeout', '20', '--retries', '0', '--extractor-retries', '0', '--fragment-retries', '1', '--retry-sleep', 'fragment:10'];
 const video = (f: RawFormat) => !!f.vcodec && f.vcodec !== 'none' && !f.has_drm;
 const audio = (f: RawFormat) => !!f.acodec && f.acodec !== 'none' && !f.has_drm;
 export function availableFormats(raw: RawFormat[]) {

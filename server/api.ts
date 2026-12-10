@@ -22,6 +22,21 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
   const app = express();
   const queue = new Queue(config.concurrent, config.maxQueue, config.queueTimeout);
   const active = new Set<AbortController>();
+  // One upstream cooldown per instance, shared by metadata and download requests.
+  const cooldownMs = 5 * 60 * 1000;
+  let upstreamBlockedUntil = 0;
+  async function upstream<T>(work: () => Promise<T>): Promise<T> {
+    if (Date.now() < upstreamBlockedUntil) {
+      throw new HttpError(503, 'UPSTREAM_RATE_LIMIT', 'YouTube is rate-limiting this server. Downloads are temporarily paused; try again later.');
+    }
+    try { return await work(); }
+    catch (error) {
+      if (error instanceof HttpError && error.code === 'UPSTREAM_RATE_LIMIT') {
+        upstreamBlockedUntil = Math.max(upstreamBlockedUntil, Date.now() + cooldownMs);
+      }
+      throw error;
+    }
+  }
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
   app.use(helmet({
@@ -61,7 +76,7 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
     const link = parseYouTube(req.body?.url);
     if (!link) throw new HttpError(400, 'INVALID_URL', 'Enter a valid single YouTube video link.');
     if (req.body?.rights !== true) throw new HttpError(400, 'RIGHTS', 'Confirm that you have the right to download this content.');
-    res.json(await engine.info(link, signal));
+    res.json(await upstream(() => engine.info(link, signal)));
   }));
   api.head('/download', (_req, res) => { res.set('Allow', 'GET'); res.status(405).end(); });
   api.get('/download', task('download', async (req, res, signal) => {
@@ -72,7 +87,7 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
     if (req.query.rights !== '1') throw new HttpError(400, 'RIGHTS', 'Confirm that you have the right to download this content.');
     const dir = await storage.create();
     try {
-      const result = await engine.download(link, choice.id, dir, signal);
+      const result = await upstream(() => engine.download(link, choice.id, dir, signal));
       const size = (await stat(result.file)).size;
       res.set({ 'Content-Type': choice.kind === 'audio' ? 'audio/mpeg' : 'video/mp4', 'Content-Disposition': `attachment; filename="${safeName(result.title, choice.extension)}"`, 'Content-Length': String(size), 'Accept-Ranges': 'none', 'X-Accel-Buffering': 'no' });
       const transfer = AbortSignal.any([signal, AbortSignal.timeout(config.transferTimeout)]);
@@ -85,7 +100,8 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
     const parsed = err as { type?: string };
     const error = err instanceof HttpError ? err : parsed?.type === 'entity.too.large' ? new HttpError(413, 'BODY_SIZE', 'Request is too large.') : parsed?.type === 'entity.parse.failed' ? new HttpError(400, 'JSON', 'Malformed JSON request.') : new HttpError(500, 'INTERNAL', 'Something went wrong. Try again later.');
     console.error(JSON.stringify({ event: 'api_error', code: error.code, status: error.status }));
-    if (error.status === 503) res.set('Retry-After', '30');
+    if (error.code === 'UPSTREAM_RATE_LIMIT') res.set('Retry-After', String(Math.max(1, Math.ceil((upstreamBlockedUntil - Date.now()) / 1000))));
+    else if (error.status === 503) res.set('Retry-After', '30');
     res.status(error.status).json({ code: error.code, error: error.message });
   });
   return { app, abortAll: () => active.forEach(c => c.abort()) };

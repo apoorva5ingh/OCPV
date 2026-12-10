@@ -11,14 +11,15 @@ import { Storage } from '../server/storage.ts';
 import type { Engine } from '../server/engine.ts';
 import { FORMATS } from '../lib/media.ts';
 const url = 'https://www.youtube.com/watch?v=AbCdEf123_-';
-async function fixture(limit = 100) {
+async function fixture(limit = 100, rateLimited = false) {
   const root = await mkdtemp(path.join(tmpdir(),'ocpv-api-')); const storage = new Storage(root); await storage.init();
+  let calls = 0;
   const engine: Engine = {
-    async info(link) { if (link.id === 'PRIVATE0000') throw new HttpError(403,'PRIVATE','Private video'); return { id: link.id, title: 'Test video', channel: 'Fixture channel', duration: 60, thumbnail: `https://i.ytimg.com/vi/${link.id}/hqdefault.jpg`, formats: FORMATS }; },
+    async info(link) { calls++; if (rateLimited) throw new HttpError(503,'UPSTREAM_RATE_LIMIT','Upstream rate limit'); if (link.id === 'PRIVATE0000') throw new HttpError(403,'PRIVATE','Private video'); return { id: link.id, title: 'Test video', channel: 'Fixture channel', duration: 60, thumbnail: `https://i.ytimg.com/vi/${link.id}/hqdefault.jpg`, formats: FORMATS }; },
     async download(_link, format, dir) { const file = path.join(dir, `media.${format.startsWith('mp3') ? 'mp3' : 'mp4'}`); await writeFile(file,'fixture media'); return { file, title:'Test\r\nvideo / unsafe' }; }
   };
   const {app} = createApp({...loadConfig(), trustProxy:0, rateLimit:limit, origins:['http://localhost:3000']},engine,storage,true);
-  return { http:request(app), root, close:()=>rm(root,{recursive:true,force:true}) };
+  return { http:request(app), root, calls:()=>calls, close:()=>rm(root,{recursive:true,force:true}) };
 }
 test('info validates, requires consent and returns metadata', async () => {
   const f=await fixture(); try { await f.http.post('/api/info').send({url:'https://evil.test',rights:true}).expect(400); await f.http.post('/api/info').send({url}).expect(400); const r=await f.http.post('/api/info').send({url,rights:true}).expect(200); assert.equal(r.body.title,'Test video'); assert.equal(r.body.formats.length,8); await f.http.post('/api/info').send({url:'https://youtu.be/PRIVATE0000',rights:true}).expect(403); } finally { await f.close(); }
@@ -28,4 +29,16 @@ test('download validates format, streams with safe headers and cleans temp direc
 });
 test('rate limiting, CORS rejection, and request size enforcement', async () => {
   const f=await fixture(2); try { await f.http.post('/api/info').set('Origin','https://evil.test').send({url,rights:true}).expect(403); await f.http.post('/api/info').send({url:'x'.repeat(5000),rights:true}).expect(413); await f.http.post('/api/info').send({url,rights:true}).expect(200); await f.http.post('/api/info').send({url,rights:true}).expect(429); } finally { await f.close(); }
+});
+
+test('upstream 429 opens a shared cooldown and avoids further extraction requests', async () => {
+  const f = await fixture(100, true);
+  try {
+    const first = await f.http.post('/api/info').send({url,rights:true}).expect(503);
+    assert.equal(first.body.code, 'UPSTREAM_RATE_LIMIT');
+    assert.ok(Number(first.headers['retry-after']) > 0);
+    await f.http.post('/api/info').send({url,rights:true}).expect(503);
+    await f.http.get('/api/download').query({url,format:'mp4-360',rights:1}).expect(503);
+    assert.equal(f.calls(), 1);
+  } finally { await f.close(); }
 });

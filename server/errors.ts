@@ -13,7 +13,8 @@ export function extractionError(stderr: string, exitCode: number | null = null, 
   if (signal) return report(503, 'ENGINE_EXIT', 'The media processor stopped unexpectedly. Try again shortly.');
   if (/private video|members.only|not available to you/i.test(stderr)) return report(403, 'PRIVATE', 'This video is private or restricted.');
   if (/age.restrict|confirm your age|age verification/i.test(stderr)) return report(403, 'AGE_RESTRICTED', 'Age-restricted videos are not supported.');
-  if (/sign in|not a bot|captcha|HTTP(?: Error)?\s+40[13]|HTTP(?: Error)?\s+429|too many requests|temporarily unavailable/i.test(stderr)) return report(503, 'UPSTREAM', 'YouTube is refusing requests from the hosting server. Use the official download option when available or try again later.');
+  if (/HTTP(?: Error)?\s+429|too many requests/i.test(stderr)) return report(503, 'UPSTREAM_RATE_LIMIT', 'YouTube is rate-limiting this server. Downloads are temporarily paused; try again in five minutes.');
+  if (/sign in|not a bot|captcha|HTTP(?: Error)?\s+40[13]|temporarily unavailable/i.test(stderr)) return report(503, 'UPSTREAM', 'YouTube is refusing requests from the hosting server. Use the official download option when available or try again later.');
   if (/requested format is not available|no video formats found|only images are available/i.test(stderr)) return report(409, 'FORMAT', 'No downloadable format was returned for this video.');
   if (/video unavailable|removed|not available in your country/i.test(stderr)) return report(404, 'UNAVAILABLE', 'This video is unavailable.');
   if (/no supported javascript runtime|challenge solver|signature extraction failed|nsig extraction failed/i.test(stderr)) return report(503, 'EXTRACTOR_RUNTIME', 'The media extractor could not interpret the video response.');

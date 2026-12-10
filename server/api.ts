@@ -13,13 +13,15 @@ import type { Engine } from './engine.ts';
 import { HttpError } from './errors.ts';
 import { Queue } from './queue.ts';
 import { convertUpload, MAX_UPLOAD } from './upload.ts';
+import { commonsTitle, commonsInfo, commonsAgent } from './commons.ts';
+import { Readable, Transform } from 'node:stream';
 import type { Storage } from './storage.ts';
 
 export function safeName(title: string, extension: string) {
   const stem = title.normalize('NFKD').replace(/[^a-zA-Z0-9 _-]/g, '').trim().replace(/\s+/g, ' ').slice(0, 100).trim() || 'OCPV media';
   return `OCPV - ${stem}.${extension}`;
 }
-export function createApp(config: Config, engine: Engine, storage: Storage, development = false) {
+export function createApp(config: Config, engine: Engine, storage: Storage, development = false, commonsFetch: typeof fetch = fetch) {
   const app = express();
   const queue = new Queue(config.concurrent, config.maxQueue, config.queueTimeout);
   const active = new Set<AbortController>();
@@ -94,6 +96,30 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
       const transfer = AbortSignal.any([signal, AbortSignal.timeout(config.transferTimeout)]);
       await pipeline(createReadStream(result.file), res, { signal: transfer });
     } finally { await storage.remove(dir).catch(() => console.error(JSON.stringify({ event: 'cleanup_failed' }))); }
+  }));
+  api.post('/commons/info', task('commons_info', async (req, res, signal) => {
+    const title=commonsTitle(req.body?.url);
+    if (!title) throw new HttpError(400,'COMMONS_URL','Paste a Wikimedia Commons File: page link.');
+    res.json(await commonsInfo(title,signal,commonsFetch));
+  }));
+  api.head('/commons/download', (_req,res)=>{res.set('Allow','GET');res.status(405).end();});
+  api.get('/commons/download', task('commons_download', async (req,res,signal)=>{
+    const title=commonsTitle(req.query.url);
+    if (!title) throw new HttpError(400,'COMMONS_URL','Paste a Wikimedia Commons File: page link.');
+    if (req.query.rights!=='1') throw new HttpError(400,'RIGHTS','Confirm the file license permits your use.');
+    const media=await commonsInfo(title,signal,commonsFetch);
+    const limit=Math.min(config.maxBytes,100*1024*1024);
+    if(media.size>limit) throw new HttpError(413,'SIZE','This file is too large for OCPV. Open the original file on Wikimedia instead.');
+    const transfer=AbortSignal.any([signal,AbortSignal.timeout(Math.min(config.transferTimeout,180000))]);
+    const upstream=await commonsFetch(media.original,{redirect:'error',headers:{'User-Agent':commonsAgent,'Accept-Encoding':'identity'},signal:transfer}).catch(()=>{throw new HttpError(503,'COMMONS_NETWORK','The original media server is temporarily unavailable.');});
+    const length=Number(upstream.headers.get('content-length'));
+    if(!upstream.ok||!upstream.body||length!==media.size){await upstream.body?.cancel();throw new HttpError(502,'COMMONS_DOWNLOAD','The original file could not be retrieved. Open it on Wikimedia instead.');}
+    const extension=media.title.match(/\.([a-z0-9]{1,6})$/i)?.[1]||'media';
+    const name=media.title.replace(/\.[^.]+$/,'');
+    res.set({'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+safeName(name,extension)+'"','Content-Length':String(length),'Accept-Ranges':'none'});
+    let received=0;
+    const guard=new Transform({transform(chunk, _encoding, callback){received+=chunk.length; if(received>length||received>limit) callback(new Error('Media size exceeded')); else callback(null,chunk);},flush(callback){callback(received===length?null:new Error('Incomplete media'));}});
+    await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream),guard,res,{signal:transfer});
   }));
   api.post('/convert', task('convert', async (req, res, signal) => {
     if (req.query.rights !== '1') throw new HttpError(400, 'RIGHTS', 'Confirm that you have the right to convert this file.');

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: ocpv
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: SITE_URL
+        sync: false
+      - key: COPYRIGHT_EMAIL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: TRUST_PROXY_HOPS
+        value: '1'
+      - key: MAX_CONCURRENT_JOBS
+        value: '1'
+      - key: MAX_JOB_BYTES
+        value: '536870912'
+      - key: TEMP_ROOT
+        value: /tmp/ocpv-media

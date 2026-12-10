@@ -42,3 +42,18 @@ test('upstream 429 opens a shared cooldown and avoids further extraction request
     assert.equal(f.calls(), 1);
   } finally { await f.close(); }
 });
+
+test('local upload converts a real WAV to MP3 without calling YouTube', async () => {
+  const { spawnSync } = await import('node:child_process');
+  if (spawnSync('ffmpeg',['-version']).status !== 0) return;
+  const f=await fixture(100,true);
+  try {
+    const sample = spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=0.25','-f','wav','-'],{maxBuffer:1024*1024});
+    assert.equal(sample.status,0);
+    const r=await f.http.post('/api/convert?rights=1&bitrate=128').set('Content-Type','application/octet-stream').send(sample.stdout).expect(200);
+    assert.match(r.headers['content-type'],/audio\/mpeg/);
+    assert.ok(Number(r.headers['content-length'])>0);
+    assert.equal(f.calls(),0);
+    await f.http.post('/api/convert?rights=1&bitrate=128').set('Content-Type','application/octet-stream').send(Buffer.from('invalid media file')).expect(415);
+  } finally {await f.close();}
+});

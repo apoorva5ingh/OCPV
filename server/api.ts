@@ -12,6 +12,7 @@ import type { Config } from './config.ts';
 import type { Engine } from './engine.ts';
 import { HttpError } from './errors.ts';
 import { Queue } from './queue.ts';
+import { convertUpload, MAX_UPLOAD } from './upload.ts';
 import type { Storage } from './storage.ts';
 
 export function safeName(title: string, extension: string) {
@@ -93,6 +94,24 @@ export function createApp(config: Config, engine: Engine, storage: Storage, deve
       const transfer = AbortSignal.any([signal, AbortSignal.timeout(config.transferTimeout)]);
       await pipeline(createReadStream(result.file), res, { signal: transfer });
     } finally { await storage.remove(dir).catch(() => console.error(JSON.stringify({ event: 'cleanup_failed' }))); }
+  }));
+  api.post('/convert', task('convert', async (req, res, signal) => {
+    if (req.query.rights !== '1') throw new HttpError(400, 'RIGHTS', 'Confirm that you have the right to convert this file.');
+    if (typeof req.query.bitrate !== 'string' || !['128','192','320'].includes(req.query.bitrate)) throw new HttpError(400, 'FORMAT', 'Choose a supported MP3 bitrate.');
+    if (!req.is('application/octet-stream')) throw new HttpError(415, 'UPLOAD_TYPE', 'Send a supported media file.');
+    const length = Number(req.get('content-length'));
+    const limit = Math.min(MAX_UPLOAD, config.maxBytes);
+    if (!Number.isSafeInteger(length) || length < 1 || length > limit) throw new HttpError(413, 'UPLOAD_SIZE', 'Upload a file of 20 MB or less.');
+    // Acquire the shared job slot before allocating an upload buffer.
+    const raw = express.raw({ type: 'application/octet-stream', limit, inflate: false });
+    await new Promise<void>((resolve, reject) => raw(req, res, err => err ? reject(err) : resolve()));
+    const dir = await storage.create();
+    try {
+      const file = await convertUpload(req.body, req.query.bitrate, dir, config, storage, signal);
+      const size = (await stat(file)).size;
+      res.set({ 'Content-Type': 'audio/mpeg', 'Content-Disposition': 'attachment; filename="OCPV-converted.mp3"', 'Content-Length': String(size), 'Accept-Ranges': 'none' });
+      await pipeline(createReadStream(file), res, { signal: AbortSignal.any([signal, AbortSignal.timeout(config.transferTimeout)]) });
+    } finally { await storage.remove(dir).catch(() => console.error(JSON.stringify({event:'cleanup_failed'}))); }
   }));
   api.use((_req, _res, next) => next(new HttpError(404, 'NOT_FOUND', 'API endpoint not found.')));
   api.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
